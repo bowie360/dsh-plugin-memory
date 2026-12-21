@@ -25,6 +25,7 @@ import { needsSoulBootstrap } from '../lib/boot.js'
 import {
   DEFAULT_SHARED_FILES,
   ensureSenderScaffold,
+  extractMessageContext,
   extractSenderId,
   listSenderStores,
   migrateSingleStoreToSender,
@@ -568,6 +569,186 @@ test('migrateSingleStoreToSender supports dryRun, copy, conflict check, and move
 
     const consolidateOut = runCli(['--sender', 'alice', 'consolidate'], { MEMORY_DIR: root })
     assert.match(consolidateOut, /dry run/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// ── Option 1 IM guardrails: group chat, unknown sender, channel ns, concurrent DMs ──
+
+test('extractMessageContext reads channel, conversationType, chatId, and senderId', () => {
+  const ctx = extractMessageContext({
+    source: { kind: 'user' },
+    content: '<dsh_im_source>{"channel":"feishu","conversationType":"group","chatId":"oc_99","senderId":"ou_bob"}</dsh_im_source>\n\n大家好',
+  })
+  assert.deepEqual(ctx, {
+    senderId: 'ou_bob',
+    channel: 'feishu',
+    conversationType: 'group',
+    chatId: 'oc_99',
+  })
+})
+
+test('senderGroupMode: skip (default) silences group chat boot/recent/retrieval/guards', () => {
+  const root = makeTempDir('dsh-group-skip-')
+  try {
+    ensureMemoryScaffold(root)
+    writeFileSync(join(root, 'SOUL.md'), '# SOUL\n\n共享人格\n', 'utf8')
+    writeFileSync(join(root, 'BOOTSTRAP.md'), '---\nstatus: complete\n---\n', 'utf8')
+    const aliceScope = resolveSenderStore(root, 'alice', { enabled: true })
+    writePage(aliceScope.memoryDir, 'user/pref.md', 'Alice隐私', 'ALICE_GROUP_SECRET')
+    writeFileSync(join(aliceScope.memoryDir, 'index.md'), '- [user/pref.md](user/pref.md) — ALICE_GROUP_IDX\n', 'utf8')
+    writeFileSync(join(aliceScope.memoryDir, 'log.md'), '## [2026-12-01] note | ALICE_GROUP_LOG\n', 'utf8')
+
+    // Default skip
+    const h = makeHarness(root, { senderScoping: true })
+    const grp = h.createAgent('group-room')
+    grp.speak({
+      source: { kind: 'user' },
+      content: '<dsh_im_source>{"channel":"wecom","conversationType":"group","senderId":"alice"}</dsh_im_source>\n\nAlice隐私',
+    })
+    assert.equal(h.seg('memory-boot').text({ agent: grp.agent }), '')
+    assert.equal(h.seg('memory-recent').text({ agent: grp.agent }), '')
+    assert.equal(h.seg('memory-retrieval').text({ agent: grp.agent }), '')
+    h.dispose()
+
+    // Global mode returns global store without leaking sender dirs
+    const globalRes = resolveSenderStore(root, 'alice', {
+      enabled: true,
+      conversationType: 'group',
+      groupMode: 'global',
+    })
+    assert.equal(globalRes.skipped, false)
+    assert.equal(globalRes.scoped, false)
+    assert.equal(globalRes.memoryDir, root)
+
+    // Sender mode explicitly opts into per-sender routing inside group chats
+    const senderRes = resolveSenderStore(root, 'alice', {
+      enabled: true,
+      conversationType: 'group',
+      groupMode: 'sender',
+    })
+    assert.equal(senderRes.skipped, false)
+    assert.equal(senderRes.scoped, true)
+    assert.equal(senderRes.memoryDir, aliceScope.memoryDir)
+
+    // DigestGuard and RecallNudge respect skipped scope
+    const skipScope = resolveSenderStore(root, 'alice', {
+      enabled: true,
+      conversationType: 'group',
+      groupMode: 'skip',
+    })
+    const followups = []
+    const agent = { id: 'g-1', status: 'idle', inbox: { nextStep: [] }, followup: (m) => followups.push(m), ctx: { on: () => () => {} } }
+    const guard = new DigestGuard(agent, {
+      readConfig: () => ({ enabled: true, afterMinutes: 1, cooldownMinutes: 1, maxPerSession: 2 }),
+      getMemoryDir: () => skipScope.memoryDir,
+      getScope: () => skipScope,
+    })
+    guard.onTurnStopped()
+    const nudge = new RecallNudge(agent, {
+      readConfig: () => ({ enabled: true, recallEnabled: true, minMinutes: 0, maxMinutes: 0, maxPerSession: 2 }),
+      getMemoryDir: () => skipScope.memoryDir,
+      getScope: () => skipScope,
+    })
+    nudge.nextRecallAt = Date.now() - 1000
+    nudge.onTurnStopped()
+    assert.equal(followups.length, 0)
+    assert.deepEqual(nudge.forceGrowthRecap(), { delivered: false, reason: 'skipped' })
+    guard.dispose()
+    nudge.dispose()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('unknownSenderMode: skip silences missing/invalid/unknown senders instead of global fallback', () => {
+  const root = makeTempDir('dsh-unknown-skip-')
+  try {
+    ensureMemoryScaffold(root)
+    const missing = resolveSenderStore(root, undefined, { enabled: true, unknownMode: 'skip' })
+    assert.equal(missing.skipped, true)
+    assert.equal(missing.reason, 'unknown-sender')
+
+    const invalid = resolveSenderStore(root, '../bad', { enabled: true, unknownMode: 'skip' })
+    assert.equal(invalid.skipped, true)
+
+    const unknown = resolveSenderStore(root, 'stranger', { enabled: true, autoCreate: false, unknownMode: 'skip' })
+    assert.equal(unknown.skipped, true)
+
+    // Default remains global fallback for backward compatibility
+    const fallback = resolveSenderStore(root, undefined, { enabled: true })
+    assert.equal(fallback.skipped, false)
+    assert.equal(fallback.scoped, false)
+    assert.equal(fallback.memoryDir, root)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('senderNamespaceByChannel prevents cross-channel ID collisions and supports channel:senderId aliases', () => {
+  const root = makeTempDir('dsh-channel-ns-')
+  try {
+    ensureMemoryScaffold(root)
+    const feishu = resolveSenderStore(root, '10001', {
+      enabled: true,
+      channel: 'feishu',
+      namespaceByChannel: true,
+    })
+    const qq = resolveSenderStore(root, '10001', {
+      enabled: true,
+      channel: 'qq',
+      namespaceByChannel: true,
+    })
+    assert.equal(feishu.senderId, 'feishu_10001')
+    assert.equal(qq.senderId, 'qq_10001')
+    assert.notEqual(feishu.memoryDir, qq.memoryDir)
+
+    const aliased = resolveSenderStore(root, '10001', {
+      enabled: true,
+      channel: 'feishu',
+      namespaceByChannel: true,
+      aliases: { 'feishu:10001': 'bowie' },
+    })
+    assert.equal(aliased.senderId, 'bowie')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('concurrent DM sessions stay independently injected when senderScoping is on (even with default activeSessionOnly=true)', () => {
+  const root = makeTempDir('dsh-concurrent-dm-')
+  try {
+    ensureMemoryScaffold(root)
+    writeFileSync(join(root, 'SOUL.md'), '# SOUL\n\n共享人格\n', 'utf8')
+    writeFileSync(join(root, 'BOOTSTRAP.md'), '---\nstatus: complete\n---\n', 'utf8')
+    const alice = resolveSenderStore(root, 'alice', { enabled: true })
+    const bob = resolveSenderStore(root, 'bob', { enabled: true })
+    writeFileSync(join(alice.memoryDir, 'index.md'), '- [SOUL.md](../../SOUL.md)\n- ALICE_DM_MARKER\n', 'utf8')
+    writeFileSync(join(bob.memoryDir, 'index.md'), '- [SOUL.md](../../SOUL.md)\n- BOB_DM_MARKER\n', 'utf8')
+
+    // activeSessionOnly intentionally left at default true
+    const h = makeHarness(root, { senderScoping: true, activeSessionOnly: true })
+    const dmAlice = h.createAgent('dm-alice')
+    const dmBob = h.createAgent('dm-bob')
+
+    dmAlice.speak({
+      source: { kind: 'user' },
+      content: '<dsh_im_source>{"channel":"feishu","conversationType":"direct","senderId":"alice"}</dsh_im_source>\n\nhi',
+    })
+    dmBob.speak({
+      source: { kind: 'user' },
+      content: '<dsh_im_source>{"channel":"feishu","conversationType":"direct","senderId":"bob"}</dsh_im_source>\n\nhi',
+    })
+
+    // Alice MUST still get her own memory even after Bob spoke more recently.
+    const bootAlice = h.seg('memory-boot').text({ agent: dmAlice.agent })
+    const bootBob = h.seg('memory-boot').text({ agent: dmBob.agent })
+    assert.match(bootAlice, /ALICE_DM_MARKER/)
+    assert.ok(!bootAlice.includes('BOB_DM_MARKER'))
+    assert.match(bootBob, /BOB_DM_MARKER/)
+    assert.ok(!bootBob.includes('ALICE_DM_MARKER'))
+    h.dispose()
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

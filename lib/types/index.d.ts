@@ -109,6 +109,12 @@ export interface MemoryConfig {
   senderAutoCreate?: boolean
   /** Map raw sender IDs to canonical sender directory IDs. Default `{}`. */
   senderAliases?: Record<string, string>
+  /** Group-chat policy when `senderScoping` is on. Default `'skip'`. */
+  senderGroupMode?: 'skip' | 'global' | 'sender'
+  /** Policy when `senderId` is missing/invalid/unknown. Default `'global'`. */
+  unknownSenderMode?: 'global' | 'skip'
+  /** Prefix sender directory names with channel (`<channel>_<senderId>`). Default `false`. */
+  senderNamespaceByChannel?: boolean
 }
 
 /** Schemastery schema for {@link MemoryConfig}. */
@@ -176,6 +182,12 @@ export interface MemorySettings {
   senderAutoCreate?: boolean
   /** Map raw sender IDs to canonical sender directory IDs. */
   senderAliases?: Record<string, string>
+  /** Group-chat policy when `senderScoping` is on. Default `'skip'`. */
+  senderGroupMode?: 'skip' | 'global' | 'sender'
+  /** Policy when `senderId` is missing/invalid/unknown. Default `'global'`. */
+  unknownSenderMode?: 'global' | 'skip'
+  /** Prefix sender directory names with channel (`<channel>_<senderId>`). Default `false`. */
+  senderNamespaceByChannel?: boolean
 }
 
 /** Schemastery schema for {@link MemorySettings}. */
@@ -278,9 +290,10 @@ export function ensureMemoryScaffold(memoryDir: string): string[]
 export class ActivityTracker {
   constructor(options?: { agents?: unknown; logger?: unknown })
   attach(agent: unknown): void
-  noteUserMessage(id: string, text?: string, senderId?: string): void
+  noteUserMessage(id: string, text?: string, senderId?: string, senderMeta?: { senderId?: string; channel?: string; conversationType?: string; chatId?: string }): void
   lastUserMessage(id: string): string
   lastSenderId(id: string): string | undefined
+  lastSenderContext(id: string): { senderId?: string; channel?: string; conversationType?: string; chatId?: string } | undefined
   detach(id: string): void
   hasUserSpoken(id: string): boolean
   isActive(id: string): boolean
@@ -412,11 +425,15 @@ export interface SenderStoreScope {
   sharedDir: string
   sharedFiles: string[]
   scoped: boolean
+  skipped: boolean
+  reason?: string
   senderId?: string
   rawSenderId?: string
+  channel?: string
   excludeDirs: string[]
 }
 
+export function extractMessageContext(message: unknown): { senderId?: string; channel?: string; conversationType?: string; chatId?: string }
 export function extractSenderId(message: unknown): string | undefined
 export function sanitizeSenderId(raw: unknown): string | undefined
 export function ensureSenderScaffold(
@@ -433,6 +450,11 @@ export function resolveSenderStore(
     autoCreate?: boolean
     scaffold?: boolean
     aliases?: Record<string, string>
+    channel?: string
+    conversationType?: string
+    groupMode?: 'skip' | 'global' | 'sender'
+    unknownMode?: 'global' | 'skip'
+    namespaceByChannel?: boolean
   },
 ): SenderStoreScope
 export function listSenderStores(

@@ -155,6 +155,9 @@ test('registers the config route and GET serves the resolved config', async () =
     sharedFiles: ['SOUL.md', 'BOOTSTRAP.md'],
     senderAutoCreate: true,
     senderAliases: {},
+    senderGroupMode: 'skip',
+    unknownSenderMode: 'global',
+    senderNamespaceByChannel: false,
   })
   dispose()
 })

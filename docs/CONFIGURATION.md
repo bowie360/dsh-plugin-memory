@@ -41,11 +41,29 @@ All keys below are read from the composition layer (`cordis.patch.yml`) unless m
 | `senderDirName` **hot** | `users` | Subdirectory under `memoryDir` holding per-sender stores (`<memoryDir>/<senderDirName>/<senderId>/`) |
 | `sharedFiles` **hot** | `[SOUL.md, BOOTSTRAP.md]` | Meta files kept in the global root and shared across all senders (`MEMORY.md` stays per-sender by default to prevent accidental cross-user writes or legacy data leaks) |
 | `senderAutoCreate` **hot** | `true` | Auto-create a sender store on first message; when `false`, unknown senders fall back to the global store |
-| `senderAliases` **hot** | `{}` | Map raw sender IDs (e.g. platform IDs) to canonical directory IDs |
+| `senderAliases` **hot** | `{}` | Map raw sender IDs (e.g. platform IDs) to canonical directory IDs (also supports `channel:senderId` keys) |
+| `senderGroupMode` **hot** | `skip` | Group-chat policy when `senderScoping: true`: `skip` (default, avoids shared-session history leakage), `global` (use global store), or `sender` (route per sender) |
+| `unknownSenderMode` **hot** | `global` | Policy when `senderId` is missing/invalid/unknown: `global` (default fallback) or `skip` (stay silent instead of risking global pollution) |
+| `senderNamespaceByChannel` **hot** | `false` | Prefix sender directories with channel (`users/<channel>_<senderId>/`) to avoid cross-channel ID collisions |
 
 ## Per-sender scoping & migration
 
-When `senderScoping: true`, the plugin extracts `senderId` from structured message fields (`source.senderId`, `senderId`, `sender.id`, `metadata.senderId`) or leading `dsh-im` `<dsh_im_source>` JSON blocks. Messages without a valid `senderId` (or unknown senders when `senderAutoCreate: false`) fall back to the global store without error, and global reads exclude `senderDirName/`.
+When `senderScoping: true`, the plugin extracts `senderId` (plus optional `channel` / `conversationType` / `chatId`) from structured message fields (`source.*`, `senderId`, `sender.id`, `metadata.*`) or leading `dsh-im` `<dsh_im_source>` JSON blocks. Concurrent IM sessions automatically bypass `activeSessionOnly` so parallel DMs do not mute each other. Messages without a valid `senderId` (or unknown senders when `senderAutoCreate: false`) follow `unknownSenderMode`, and global reads exclude `senderDirName/`.
+
+Recommended config for trusted multi-user DMs via `dsh-im` (`<DSH_HOME>/memory.json`):
+
+```json
+{
+  "senderScoping": true,
+  "senderGroupMode": "skip",
+  "unknownSenderMode": "skip",
+  "senderNamespaceByChannel": true,
+  "senderAliases": {
+    "feishu:ou_xxx": "bowie",
+    "wecom:bowie": "bowie"
+  }
+}
+```
 
 Migrate an existing single-store memory directory to a sender store with the CLI:
 

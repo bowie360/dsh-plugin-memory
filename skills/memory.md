@@ -33,6 +33,7 @@
 
 - **读写隔离**：`remember` / `digest` / `consolidate` 全部写入当前用户的专属目录（分类页面、`MEMORY.md`、`index.md`、`log.md`），绝不写入其他用户目录。
 - **共享层共用**：默认仅 `SOUL.md`、`BOOTSTRAP.md` 位于共享根目录，所有用户共用，**不要在专属目录重复创建副本**。`MEMORY.md` 默认按发送者独立隔离（如需全局共用，可手动加入 `sharedFiles`）。
+- **群聊与未知发送者护栏**：默认 `senderGroupMode: 'skip'`（群聊不注入、不触发 digest/recall，避免同会话历史串台）；开启 `senderScoping` 后并发私聊自动放开 `activeSessionOnly`；可通过 `unknownSenderMode: 'skip'` 避免漏配 `dsh-im` 时误写全局库。
 - **CLI 指定发送者**：运行 CLI 时加 `--sender <senderId>`（如 `dsh-memory --sender alice search 偏好`、`dsh-memory --sender alice lint`）。
 - **迁移单库**：`dsh-memory migrate-sender <senderId> [--copy|--move] [--dry-run] [--force]` 可把现有单库私有内容迁入指定发送者目录，共享文件保留在根目录。
 
