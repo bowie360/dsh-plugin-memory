@@ -149,6 +149,12 @@ test('registers the config route and GET serves the resolved config', async () =
     // 0.22.1: boot budget became a real hot setting (#16).
     bootMaxChars: 12000,
     bootFileBudgets: {},
+    // Per-sender memory scoping (default off for backward compatibility).
+    senderScoping: false,
+    senderDirName: 'users',
+    sharedFiles: ['SOUL.md', 'MEMORY.md', 'BOOTSTRAP.md'],
+    senderAutoCreate: true,
+    senderAliases: {},
   })
   dispose()
 })

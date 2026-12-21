@@ -37,6 +37,25 @@ All keys below are read from the composition layer (`cordis.patch.yml`) unless m
 | `autoCommit` | `true` | Git auto-commit for the store |
 | `autoCommitQuietSeconds` | `60` | Debounce before committing |
 | `autoCommitIntervalSeconds` | `60` | Change polling interval |
+| `senderScoping` **hot** | `false` | Route boot, retrieval, page-access, digest, and recall per `senderId` (off by default for backward compatibility) |
+| `senderDirName` **hot** | `users` | Subdirectory under `memoryDir` holding per-sender stores (`<memoryDir>/<senderDirName>/<senderId>/`) |
+| `sharedFiles` **hot** | `[SOUL.md, MEMORY.md, BOOTSTRAP.md]` | Meta files kept in the global root and shared across all senders |
+| `senderAutoCreate` **hot** | `true` | Auto-create a sender store on first message; when `false`, unknown senders fall back to the global store |
+| `senderAliases` **hot** | `{}` | Map raw sender IDs (e.g. platform IDs) to canonical directory IDs |
+
+## Per-sender scoping & migration
+
+When `senderScoping: true`, the plugin extracts `senderId` from structured message fields (`source.senderId`, `senderId`, `sender.id`, `metadata.senderId`) or leading `dsh-im` `<dsh_im_source>` JSON blocks. Messages without a valid `senderId` (or unknown senders when `senderAutoCreate: false`) fall back to the global store without error, and global reads exclude `senderDirName/`.
+
+Migrate an existing single-store memory directory to a sender store with the CLI:
+
+```sh
+dsh-memory migrate-sender alice --dry-run   # preview copy plan
+dsh-memory migrate-sender alice --copy      # copy private data, keep original
+dsh-memory migrate-sender alice --move      # move private data, leave shared SOUL/MEMORY/BOOTSTRAP + clean global fallback
+dsh-memory senders                          # list sender stores
+dsh-memory --sender alice lint              # operate on alice's store
+```
 
 ## Settings panel
 

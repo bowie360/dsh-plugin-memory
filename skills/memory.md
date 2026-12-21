@@ -27,6 +27,15 @@
 - **digest 是强制义务，不是可选项**：每次会话收尾前，把本会话的关键沉淀写回（页面 + `index.md` + `log.md`），否则「长期记忆」只是空话。当收到插件注入的 digest 提醒（一条 `source.kind === 'plugin'` 的合成消息）时**立即执行**，不得以「等会儿」拖延；若本会话确无值得持久化的内容，在 `log.md` 记一条「## [日期] digest | 无新增」并说明原因——这同样会解除提醒。
 - **会话级开关**：本会话的记忆可能被用户关闭（输入框工具行的 chip 或 `/memory off`）。关闭时不要主动调用 remember / recall / consolidate，也不要往记忆库写东西；只有用户显式说「记住这个」才写。开关状态持久化在 `<dshHome>/memory-sessions.json`，恢复会话后仍然有效；用户说「打开记忆」或 `/memory on` 即恢复。
 
+## 多用户分库（senderScoping）
+
+启用 `senderScoping: true` 后，boot 块顶部会明确标注当前 `senderId`、**专属记忆目录**（如 `~/.memory/users/<senderId>/`）与**共享层目录**（如 `~/.memory/`）：
+
+- **读写隔离**：`remember` / `digest` / `consolidate` 全部写入当前用户的专属目录（分类页面、`index.md`、`log.md`），绝不写入其他用户目录。
+- **共享层共用**：`SOUL.md`、`MEMORY.md`、`BOOTSTRAP.md` 位于共享根目录，所有用户共用，**不要在专属目录重复创建副本**。
+- **CLI 指定发送者**：运行 CLI 时加 `--sender <senderId>`（如 `dsh-memory --sender alice search 偏好`、`dsh-memory --sender alice lint`）。
+- **迁移单库**：`dsh-memory migrate-sender <senderId> [--copy|--move] [--dry-run] [--force]` 可把现有单库私有内容迁入指定发送者目录，共享文件保留在根目录。
+
 ## 迁移与导出
 
 - 记忆是纯 markdown + git，迁移即拷贝。`dsh-memory pack` 打成一个 `.tar.gz` + manifest，`unpack` 还原。

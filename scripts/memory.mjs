@@ -35,9 +35,45 @@ import { runCheckup, formatCheckup, hasWork } from '../lib/checkup.js'
 import { searchMemory } from '../lib/retrieval.js'
 import { findDuplicatePages, similarPages } from '../lib/similarity.js'
 import { buildTimeline } from '../lib/timeline.js'
+import {
+  DEFAULT_SENDER_DIR_NAME,
+  DEFAULT_SHARED_FILES,
+  ensureSenderScaffold,
+  listSenderStores,
+  migrateSingleStoreToSender,
+  sanitizeSenderDirName,
+  sanitizeSenderId,
+} from '../lib/sender-scope.js'
 
 
 const META = new Set(['SOUL.md', 'MEMORY.md', 'BOOTSTRAP.md', 'index.md', 'log.md'])
+let activeSenderDirName = DEFAULT_SENDER_DIR_NAME
+let activeSenderContext = null
+
+function parseGlobalFlags(rawArgs) {
+  let sender = process.env.MEMORY_SENDER || undefined
+  let senderDirName = process.env.MEMORY_SENDER_DIR || DEFAULT_SENDER_DIR_NAME
+  const rest = []
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i]
+    if (arg === '--sender' && rawArgs[i + 1] !== undefined) {
+      sender = rawArgs[++i]
+    } else if (arg.startsWith('--sender=')) {
+      sender = arg.slice('--sender='.length)
+    } else if (arg === '--sender-dir' && rawArgs[i + 1] !== undefined) {
+      senderDirName = rawArgs[++i]
+    } else if (arg.startsWith('--sender-dir=')) {
+      senderDirName = arg.slice('--sender-dir='.length)
+    } else {
+      rest.push(arg)
+    }
+  }
+  return {
+    sender: typeof sender === 'string' && sender.trim().length > 0 ? sender.trim() : undefined,
+    senderDirName: sanitizeSenderDirName(senderDirName),
+    rest,
+  }
+}
 
 function resolveStore() {
   if (process.env.MEMORY_DIR) return resolve(expandPath(process.env.MEMORY_DIR) ?? process.env.MEMORY_DIR)
@@ -46,14 +82,19 @@ function resolveStore() {
   return join(homedir(), '.memory')
 }
 
+function globalExcludeDirs() {
+  return activeSenderContext ? [] : [activeSenderDirName]
+}
+
 function fail(msg) { console.error('error: ' + msg); process.exit(1) }
 
-function walk(dir, out = []) {
+function walk(dir, out = [], excludeTopDirs = null) {
   if (!existsSync(dir)) return out
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (e.name.startsWith('.')) continue
+    if (excludeTopDirs && excludeTopDirs.has(e.name) && e.isDirectory()) continue
     const p = join(dir, e.name)
-    if (e.isDirectory()) walk(p, out)
+    if (e.isDirectory()) walk(p, out, null)
     else out.push(p)
   }
   return out
@@ -62,7 +103,8 @@ function walk(dir, out = []) {
 function pages(store) {
   // POSIX separators on every platform: index.md links are written with `/`,
   // so a Windows `\` would make every page look like an orphan in `lint`.
-  return walk(store).filter((f) => f.endsWith('.md'))
+  const exclude = activeSenderContext ? null : new Set([activeSenderDirName])
+  return walk(store, [], exclude).filter((f) => f.endsWith('.md'))
     .map((f) => relative(store, f).split(sep).join('/'))
     .filter((r) => !META.has(basename(r)))
 }
@@ -82,6 +124,17 @@ function parseFrontmatter(text) {
 }
 
 function cmdInit(store, args) {
+  if (activeSenderContext) {
+    ensureMemoryScaffold(activeSenderContext.rootStore)
+    const created = ensureSenderScaffold(store, {
+      sharedDir: activeSenderContext.rootStore,
+      sharedFiles: DEFAULT_SHARED_FILES,
+    })
+    console.log(created.length > 0
+      ? `initialized sender "${activeSenderContext.senderId}" (${created.length} entries) -> ${store} (shared: ${activeSenderContext.rootStore})`
+      : `sender store already present: ${store} (nothing created; existing files never overwritten)`)
+    return
+  }
   if (args[0]) {
     // Explicit dir argument wins over store resolution.
     store = resolve(expandPath(args[0]) ?? args[0])
@@ -94,7 +147,7 @@ function cmdInit(store, args) {
 
 function cmdSearch(store, query, touch = false) {
   if (!query) fail('search needs a query')
-  const hits = searchMemory(store, query, { limit: 20 })
+  const hits = searchMemory(store, query, { limit: 20, excludeDirs: globalExcludeDirs() })
   if (hits.length > 0) {
     for (const hit of hits) console.log(`${hit.path}  ·  ${hit.title}  (${hit.score})`)
     console.log('')
@@ -111,7 +164,8 @@ function cmdSearch(store, query, touch = false) {
   const needle = query.toLowerCase()
   const literal = []
   const hitPages = []
-  for (const file of walk(store).filter((f) => f.endsWith('.md'))) {
+  const exclude = activeSenderContext ? null : new Set([activeSenderDirName])
+  for (const file of walk(store, [], exclude).filter((f) => f.endsWith('.md'))) {
     const text = readFileSync(file, 'utf8')
     for (const [index, line] of text.split('\n').entries()) {
       if (!line.toLowerCase().includes(needle)) continue
@@ -477,9 +531,15 @@ function cmdDoctor(store) {
 
   // 2. scaffold
   const REQUIRED = ['SOUL.md', 'MEMORY.md', 'index.md', 'log.md', 'BOOTSTRAP.md']
-  const missing = REQUIRED.filter((f) => !existsSync(join(store, f)))
+  const sharedSet = new Set(activeSenderContext ? DEFAULT_SHARED_FILES : [])
+  const filePathFor = (f) => (activeSenderContext && sharedSet.has(f)
+    ? join(activeSenderContext.rootStore, f)
+    : join(store, f))
+  const missing = REQUIRED.filter((f) => !existsSync(filePathFor(f)))
   if (missing.length === 0) {
-    row('✓', '脚手架完整（SOUL / MEMORY / index / log / BOOTSTRAP）')
+    row('✓', activeSenderContext
+      ? `脚手架完整（共享层 ${activeSenderContext.rootStore}：SOUL / MEMORY / BOOTSTRAP；专属层：index / log）`
+      : '脚手架完整（SOUL / MEMORY / index / log / BOOTSTRAP）')
   } else {
     row('✗', `脚手架缺文件：${missing.join(' / ')}`)
     failures.push('脚手架不完整')
@@ -549,7 +609,7 @@ function cmdDoctor(store) {
   const BOOT_FILES = ['SOUL.md', 'MEMORY.md', 'index.md']
   const DEFAULT_BUDGET = 12000
   const bootChars = BOOT_FILES.reduce((n, f) => {
-    const p = join(store, f)
+    const p = filePathFor(f)
     return n + (existsSync(p) ? readFileSync(p, 'utf8').length : 0)
   }, 0)
   const pct = Math.round((bootChars / DEFAULT_BUDGET) * 100)
@@ -625,6 +685,48 @@ function cmdUnpack(store, archiveArg, force) {
   console.log(`restored ${walk(store).length} files -> ${store}`)
 }
 
+function cmdSenders(rootStore) {
+  const stores = listSenderStores(rootStore, { senderDirName: activeSenderDirName })
+  if (stores.length === 0) {
+    console.log(`no sender stores under ${join(rootStore, activeSenderDirName)}`)
+    return
+  }
+  console.log(`senders (${stores.length}) under ${join(rootStore, activeSenderDirName)}:`)
+  for (const entry of stores) {
+    const count = walk(entry.path).filter((f) => f.endsWith('.md') && !META.has(basename(f))).length
+    console.log(`  - ${entry.senderId}  (${count} page(s))  ${entry.path}`)
+  }
+}
+
+function cmdMigrateSender(rootStore, args) {
+  const target = args.find((a) => !a.startsWith('--'))
+  if (!target) fail('migrate-sender needs a target <senderId>')
+  const mode = args.includes('--move') ? 'move' : 'copy'
+  const dryRun = args.includes('--dry-run')
+  const force = args.includes('--force')
+  let result
+  try {
+    result = migrateSingleStoreToSender(rootStore, target, {
+      mode,
+      senderDirName: activeSenderDirName,
+      sharedFiles: DEFAULT_SHARED_FILES,
+      dryRun,
+      force,
+    })
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+  }
+  if (result.dryRun) {
+    console.log(`[dry-run] migrate (${result.mode}) -> ${result.targetDir}`)
+    console.log(`  would migrate: ${result.entries.join(', ') || '(none)'}`)
+    console.log(`  keep shared in root: ${result.sharedKept.join(', ') || '(none)'}`)
+    return
+  }
+  console.log(`migrated (${result.mode}) -> ${result.targetDir}`)
+  console.log(`  entries: ${result.migrated.join(', ') || '(none)'}`)
+  console.log(`  shared kept in root: ${result.sharedKept.join(', ') || '(none)'}`)
+}
+
 function selfTest() {
   const dir = join(tmpdir(), `memory-self-test-${Date.now()}`)
   const store = join(dir, 'memory')
@@ -658,6 +760,25 @@ function selfTest() {
     check('unpack restores files', existsSync(join(restore, '.memory', 'SOUL.md')) && existsSync(join(restore, '.memory', 'user', 'profile.md')))
     if (savedEnv === undefined) delete process.env.MEMORY_DIR
     else process.env.MEMORY_DIR = savedEnv
+
+    // Sender-scoping round-trip check (shared SOUL stays in root, never duplicated).
+    const multiRoot = join(dir, 'multi')
+    ensureMemoryScaffold(multiRoot)
+    const aliceDir = join(multiRoot, DEFAULT_SENDER_DIR_NAME, 'alice')
+    ensureSenderScaffold(aliceDir, { sharedDir: multiRoot, sharedFiles: DEFAULT_SHARED_FILES })
+    check('sender scaffold shares SOUL without duplicating',
+      existsSync(join(multiRoot, 'SOUL.md'))
+      && existsSync(join(aliceDir, 'index.md'))
+      && !existsSync(join(aliceDir, 'SOUL.md'))
+      && readFileSync(join(aliceDir, 'index.md'), 'utf8').includes('../../SOUL.md'))
+    writeFileSync(join(multiRoot, 'user', 'legacy.md'),
+      '---\ntitle: 旧档案\ndate: 2026-08-18\ntype: user\nsalience: 1\nlast_access: 2026-08-18\ntags: []\nsources: []\n---\n\n# 旧档案\n\n待迁移。\n')
+    const migrated = migrateSingleStoreToSender(multiRoot, 'bob', { mode: 'copy' })
+    check('migrate-sender copies private data and keeps shared SOUL',
+      existsSync(join(migrated.targetDir, 'user', 'legacy.md'))
+      && !existsSync(join(migrated.targetDir, 'SOUL.md'))
+      && existsSync(join(multiRoot, 'SOUL.md')))
+
     rmSync(dir, { recursive: true, force: true })
   } catch (error) {
     check(`no exception (${error?.message ?? error})`, false)
@@ -669,8 +790,16 @@ function selfTest() {
 
 // ---------------- main ----------------
 
-const args = process.argv.slice(2)
-const store = resolveStore()
+const { sender, senderDirName, rest: args } = parseGlobalFlags(process.argv.slice(2))
+activeSenderDirName = senderDirName
+const rootStore = resolveStore()
+let store = rootStore
+if (sender !== undefined) {
+  const safeId = sanitizeSenderId(sender)
+  if (safeId === undefined) fail(`invalid --sender value: ${JSON.stringify(sender)}`)
+  store = join(rootStore, senderDirName, safeId)
+  activeSenderContext = { rootStore, senderId: safeId }
+}
 
 if (args[0] === '--self-test') {
   selfTest()
@@ -691,8 +820,12 @@ if (args[0] === '--self-test') {
   lint                     integrity check
   doctor                   environment check-up: scaffold, orphans, git, boot budget + fixes
   status                   health summary
+  senders                  list per-sender stores under <store>/${senderDirName}/
+  migrate-sender <id> [--copy|--move] [--dry-run] [--force]
+                           migrate single-store data into a sender store (keeps shared SOUL/MEMORY/BOOTSTRAP in root)
   pack [out.tar.gz]        export portable archive + manifest
   unpack <archive> [--force]  restore archive
+Global flags: --sender <id> (or $MEMORY_SENDER), --sender-dir <name> (or $MEMORY_SENDER_DIR, default: users)
 Store: $MEMORY_DIR or ./.memory or ~/.memory (current: ${store})`
   switch (args[0]) {
     case 'init': cmdInit(store, args.slice(1)); break
@@ -708,6 +841,8 @@ Store: $MEMORY_DIR or ./.memory or ~/.memory (current: ${store})`
     case 'lint': cmdLint(store); break
     case 'doctor': cmdDoctor(store); break
     case 'status': cmdStatus(store); break
+    case 'senders': cmdSenders(rootStore); break
+    case 'migrate-sender': cmdMigrateSender(rootStore, args.slice(1)); break
     case 'pack': cmdPack(store, args[1]); break
     case 'unpack': cmdUnpack(store, args[1], args.includes('--force')); break
     default: console.log(help)

@@ -99,6 +99,16 @@ export interface MemoryConfig {
   autoCommitQuietSeconds?: number
   /** Poll interval (seconds) for the auto-committer. Default `60`. */
   autoCommitIntervalSeconds?: number
+  /** Enable per-sender memory store routing. Default `false`. */
+  senderScoping?: boolean
+  /** Subdirectory under `memoryDir` for per-sender stores. Default `'users'`. */
+  senderDirName?: string
+  /** Files shared from the global root across all senders. Default `['SOUL.md', 'MEMORY.md', 'BOOTSTRAP.md']`. */
+  sharedFiles?: string[]
+  /** Auto-create a sender store directory on first message. Default `true`. */
+  senderAutoCreate?: boolean
+  /** Map raw sender IDs to canonical sender directory IDs. Default `{}`. */
+  senderAliases?: Record<string, string>
 }
 
 /** Schemastery schema for {@link MemoryConfig}. */
@@ -156,6 +166,16 @@ export interface MemorySettings {
   bootSnapshot?: 'live' | 'session'
   /** 0.22.0: also inject query-ranked related memories on top of the boot block. */
   retrievalEnabled?: boolean
+  /** Enable per-sender memory store routing. Default `false`. */
+  senderScoping?: boolean
+  /** Subdirectory under `memoryDir` for per-sender stores. Default `'users'`. */
+  senderDirName?: string
+  /** Files shared from the global root across all senders. */
+  sharedFiles?: string[]
+  /** Auto-create a sender store directory on first message. Default `true`. */
+  senderAutoCreate?: boolean
+  /** Map raw sender IDs to canonical sender directory IDs. */
+  senderAliases?: Record<string, string>
 }
 
 /** Schemastery schema for {@link MemorySettings}. */
@@ -198,6 +218,11 @@ export function renderBootBlock(
     bootFiles?: string[]
     bootMaxChars?: number
     bootFileBudgets?: Record<string, number>
+    toneGuide?: string
+    includeRecentActivity?: boolean
+    sharedDir?: string
+    sharedFiles?: string[]
+    senderId?: string
   },
 ): string
 
@@ -253,7 +278,9 @@ export function ensureMemoryScaffold(memoryDir: string): string[]
 export class ActivityTracker {
   constructor(options?: { agents?: unknown; logger?: unknown })
   attach(agent: unknown): void
-  noteUserMessage(id: string): void
+  noteUserMessage(id: string, text?: string, senderId?: string): void
+  lastUserMessage(id: string): string
+  lastSenderId(id: string): string | undefined
   detach(id: string): void
   hasUserSpoken(id: string): boolean
   isActive(id: string): boolean
@@ -376,3 +403,58 @@ export function similarPages(
 
 /** Parse log.md into structured timeline events. */
 export function buildTimeline(memoryDir: string): { events: object[]; stats: object }
+
+export const DEFAULT_SENDER_DIR_NAME: string
+export const DEFAULT_SHARED_FILES: readonly string[]
+
+export interface SenderStoreScope {
+  memoryDir: string
+  sharedDir: string
+  sharedFiles: string[]
+  scoped: boolean
+  senderId?: string
+  rawSenderId?: string
+  excludeDirs: string[]
+}
+
+export function extractSenderId(message: unknown): string | undefined
+export function sanitizeSenderId(raw: unknown): string | undefined
+export function ensureSenderScaffold(
+  senderDir: string,
+  options?: { sharedDir?: string; sharedFiles?: string[] },
+): string[]
+export function resolveSenderStore(
+  globalMemoryDir: string,
+  rawSenderId: string | undefined,
+  options?: {
+    enabled?: boolean
+    senderDirName?: string
+    sharedFiles?: string[]
+    autoCreate?: boolean
+    scaffold?: boolean
+    aliases?: Record<string, string>
+  },
+): SenderStoreScope
+export function listSenderStores(
+  globalMemoryDir: string,
+  options?: { senderDirName?: string },
+): { senderId: string; path: string }[]
+export function migrateSingleStoreToSender(
+  globalMemoryDir: string,
+  targetSenderId: string,
+  options?: {
+    mode?: 'copy' | 'move'
+    senderDirName?: string
+    sharedFiles?: string[]
+    dryRun?: boolean
+    force?: boolean
+  },
+): {
+  senderId: string
+  targetDir: string
+  mode: 'copy' | 'move'
+  dryRun: boolean
+  entries?: string[]
+  migrated?: string[]
+  sharedKept: string[]
+}
