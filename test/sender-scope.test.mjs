@@ -259,6 +259,16 @@ test('shared layer: sender scaffold never duplicates SOUL/MEMORY/BOOTSTRAP and s
       assert.equal(existsSync(join(alice.memoryDir, fileName)), false, `${fileName} must not be copied into alice`)
       assert.equal(existsSync(join(bob.memoryDir, fileName)), false, `${fileName} must not be copied into bob`)
     }
+    assert.equal(existsSync(join(alice.memoryDir, 'MEMORY.md')), true, 'MEMORY.md must be per-sender by default')
+    assert.equal(existsSync(join(bob.memoryDir, 'MEMORY.md')), true, 'MEMORY.md must be per-sender by default')
+    writeFileSync(join(alice.memoryDir, 'MEMORY.md'), '# MEMORY\n\nALICE_PRIVATE_MEMORY\n', 'utf8')
+    writeFileSync(join(bob.memoryDir, 'MEMORY.md'), '# MEMORY\n\nBOB_PRIVATE_MEMORY\n', 'utf8')
+    const aliceBootMem = renderBootBlock(alice.memoryDir, { sharedDir: root, sharedFiles: DEFAULT_SHARED_FILES, senderId: 'alice' })
+    const bobBootMem = renderBootBlock(bob.memoryDir, { sharedDir: root, sharedFiles: DEFAULT_SHARED_FILES, senderId: 'bob' })
+    assert.match(aliceBootMem, /ALICE_PRIVATE_MEMORY/)
+    assert.ok(!aliceBootMem.includes('BOB_PRIVATE_MEMORY'))
+    assert.match(bobBootMem, /BOB_PRIVATE_MEMORY/)
+    assert.ok(!bobBootMem.includes('ALICE_PRIVATE_MEMORY'))
     assert.equal(needsSoulBootstrap(alice.memoryDir, { sharedDir: root, sharedFiles: DEFAULT_SHARED_FILES }), false)
     assert.match(renderBootBlock(alice.memoryDir, { sharedDir: root, sharedFiles: DEFAULT_SHARED_FILES, senderId: 'alice' }), /共同助手/)
     assert.match(renderBootBlock(bob.memoryDir, { sharedDir: root, sharedFiles: DEFAULT_SHARED_FILES, senderId: 'bob' }), /共同助手/)
@@ -492,7 +502,7 @@ test('legacy memory.json without senderScoping defaults to false', () => {
     const store = new MemoryConfigStore({ path: file, base: {} })
     assert.equal(store.get().senderScoping, false)
     assert.equal(store.get().senderDirName, 'users')
-    assert.deepEqual(store.get().sharedFiles, ['SOUL.md', 'MEMORY.md', 'BOOTSTRAP.md'])
+    assert.deepEqual(store.get().sharedFiles, ['SOUL.md', 'BOOTSTRAP.md'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -504,6 +514,7 @@ test('migrateSingleStoreToSender supports dryRun, copy, conflict check, and move
   const root = makeTempDir('dsh-migrate-')
   try {
     ensureMemoryScaffold(root)
+    writeFileSync(join(root, 'MEMORY.md'), '# MEMORY\n\nLEGACY_MEMORY_CONTENT\n', 'utf8')
     writePage(root, 'user/profile.md', '用户档案', '旧单库内容', { summary: '用户档案页' })
     writeFileSync(
       join(root, 'index.md'),
@@ -515,12 +526,14 @@ test('migrateSingleStoreToSender supports dryRun, copy, conflict check, and move
     const plan = migrateSingleStoreToSender(root, 'alice', { dryRun: true })
     assert.equal(plan.dryRun, true)
     assert.ok(plan.entries.includes('user'))
+    assert.ok(plan.entries.includes('MEMORY.md'))
     assert.ok(plan.sharedKept.includes('SOUL.md'))
     assert.equal(existsSync(join(root, 'users', 'alice')), false)
 
     // Copy migrates private data and keeps shared files in root.
     const copied = migrateSingleStoreToSender(root, 'alice', { mode: 'copy' })
     assert.equal(existsSync(join(copied.targetDir, 'user', 'profile.md')), true)
+    assert.match(readFileSync(join(copied.targetDir, 'MEMORY.md'), 'utf8'), /LEGACY_MEMORY_CONTENT/)
     assert.equal(existsSync(join(root, 'user', 'profile.md')), true, 'copy keeps original')
     assert.equal(existsSync(join(copied.targetDir, 'SOUL.md')), false)
     assert.equal(existsSync(join(root, 'SOUL.md')), true)
@@ -535,7 +548,9 @@ test('migrateSingleStoreToSender supports dryRun, copy, conflict check, and move
     // Move relocates private data and restores clean global fallback scaffold.
     const moved = migrateSingleStoreToSender(root, 'bob', { mode: 'move' })
     assert.equal(existsSync(join(moved.targetDir, 'user', 'profile.md')), true)
+    assert.match(readFileSync(join(moved.targetDir, 'MEMORY.md'), 'utf8'), /LEGACY_MEMORY_CONTENT/)
     assert.equal(existsSync(join(root, 'user', 'profile.md')), false, 'move removes original private page')
+    assert.ok(!readFileSync(join(root, 'MEMORY.md'), 'utf8').includes('LEGACY_MEMORY_CONTENT'), 'move resets root MEMORY.md to clean fallback')
     assert.equal(existsSync(join(root, 'SOUL.md')), true, 'shared SOUL stays in root')
     assert.equal(existsSync(join(root, 'index.md')), true, 'clean fallback index restored')
 

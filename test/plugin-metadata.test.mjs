@@ -152,7 +152,7 @@ test('registers the config route and GET serves the resolved config', async () =
     // Per-sender memory scoping (default off for backward compatibility).
     senderScoping: false,
     senderDirName: 'users',
-    sharedFiles: ['SOUL.md', 'MEMORY.md', 'BOOTSTRAP.md'],
+    sharedFiles: ['SOUL.md', 'BOOTSTRAP.md'],
     senderAutoCreate: true,
     senderAliases: {},
   })

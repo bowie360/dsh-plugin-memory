@@ -538,7 +538,7 @@ function cmdDoctor(store) {
   const missing = REQUIRED.filter((f) => !existsSync(filePathFor(f)))
   if (missing.length === 0) {
     row('✓', activeSenderContext
-      ? `脚手架完整（共享层 ${activeSenderContext.rootStore}：SOUL / MEMORY / BOOTSTRAP；专属层：index / log）`
+      ? `脚手架完整（共享层 ${activeSenderContext.rootStore}：SOUL / BOOTSTRAP；专属层：MEMORY / index / log）`
       : '脚手架完整（SOUL / MEMORY / index / log / BOOTSTRAP）')
   } else {
     row('✗', `脚手架缺文件：${missing.join(' / ')}`)
@@ -769,13 +769,16 @@ function selfTest() {
     check('sender scaffold shares SOUL without duplicating',
       existsSync(join(multiRoot, 'SOUL.md'))
       && existsSync(join(aliceDir, 'index.md'))
+      && existsSync(join(aliceDir, 'MEMORY.md'))
       && !existsSync(join(aliceDir, 'SOUL.md'))
       && readFileSync(join(aliceDir, 'index.md'), 'utf8').includes('../../SOUL.md'))
+    writeFileSync(join(multiRoot, 'MEMORY.md'), '# MEMORY\n\nMIGRATED_MEMORY_MARKER\n')
     writeFileSync(join(multiRoot, 'user', 'legacy.md'),
       '---\ntitle: 旧档案\ndate: 2026-08-18\ntype: user\nsalience: 1\nlast_access: 2026-08-18\ntags: []\nsources: []\n---\n\n# 旧档案\n\n待迁移。\n')
     const migrated = migrateSingleStoreToSender(multiRoot, 'bob', { mode: 'copy' })
     check('migrate-sender copies private data and keeps shared SOUL',
       existsSync(join(migrated.targetDir, 'user', 'legacy.md'))
+      && readFileSync(join(migrated.targetDir, 'MEMORY.md'), 'utf8').includes('MIGRATED_MEMORY_MARKER')
       && !existsSync(join(migrated.targetDir, 'SOUL.md'))
       && existsSync(join(multiRoot, 'SOUL.md')))
 
@@ -822,7 +825,7 @@ if (args[0] === '--self-test') {
   status                   health summary
   senders                  list per-sender stores under <store>/${senderDirName}/
   migrate-sender <id> [--copy|--move] [--dry-run] [--force]
-                           migrate single-store data into a sender store (keeps shared SOUL/MEMORY/BOOTSTRAP in root)
+                           migrate single-store data into a sender store (keeps shared SOUL/BOOTSTRAP in root)
   pack [out.tar.gz]        export portable archive + manifest
   unpack <archive> [--force]  restore archive
 Global flags: --sender <id> (or $MEMORY_SENDER), --sender-dir <name> (or $MEMORY_SENDER_DIR, default: users)

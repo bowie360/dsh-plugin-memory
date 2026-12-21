@@ -103,7 +103,7 @@ export interface MemoryConfig {
   senderScoping?: boolean
   /** Subdirectory under `memoryDir` for per-sender stores. Default `'users'`. */
   senderDirName?: string
-  /** Files shared from the global root across all senders. Default `['SOUL.md', 'MEMORY.md', 'BOOTSTRAP.md']`. */
+  /** Files shared from the global root across all senders. Default `['SOUL.md', 'BOOTSTRAP.md']`. */
   sharedFiles?: string[]
   /** Auto-create a sender store directory on first message. Default `true`. */
   senderAutoCreate?: boolean

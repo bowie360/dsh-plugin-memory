@@ -39,7 +39,7 @@ All keys below are read from the composition layer (`cordis.patch.yml`) unless m
 | `autoCommitIntervalSeconds` | `60` | Change polling interval |
 | `senderScoping` **hot** | `false` | Route boot, retrieval, page-access, digest, and recall per `senderId` (off by default for backward compatibility) |
 | `senderDirName` **hot** | `users` | Subdirectory under `memoryDir` holding per-sender stores (`<memoryDir>/<senderDirName>/<senderId>/`) |
-| `sharedFiles` **hot** | `[SOUL.md, MEMORY.md, BOOTSTRAP.md]` | Meta files kept in the global root and shared across all senders |
+| `sharedFiles` **hot** | `[SOUL.md, BOOTSTRAP.md]` | Meta files kept in the global root and shared across all senders (`MEMORY.md` stays per-sender by default to prevent accidental cross-user writes or legacy data leaks) |
 | `senderAutoCreate` **hot** | `true` | Auto-create a sender store on first message; when `false`, unknown senders fall back to the global store |
 | `senderAliases` **hot** | `{}` | Map raw sender IDs (e.g. platform IDs) to canonical directory IDs |
 
@@ -52,7 +52,7 @@ Migrate an existing single-store memory directory to a sender store with the CLI
 ```sh
 dsh-memory migrate-sender alice --dry-run   # preview copy plan
 dsh-memory migrate-sender alice --copy      # copy private data, keep original
-dsh-memory migrate-sender alice --move      # move private data, leave shared SOUL/MEMORY/BOOTSTRAP + clean global fallback
+dsh-memory migrate-sender alice --move      # move private data (incl. MEMORY.md), leave shared SOUL/BOOTSTRAP + clean global fallback
 dsh-memory senders                          # list sender stores
 dsh-memory --sender alice lint              # operate on alice's store
 ```

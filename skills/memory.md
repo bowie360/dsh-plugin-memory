@@ -1,6 +1,6 @@
 # memory — 长期记忆技能操作手册
 
-> 本技能由 `dsh-plugin-memory` 注册。记忆库位置见本技能的资源指引（resource base），下文相对路径均以它为基准。
+> 本技能由 `dsh-plugin-memory` 注册。记忆库位置见本技能的资源指引（resource base），下文相对路径均以它为基准。**启用分库（`senderScoping: true`）且 boot 块标注了专属目录（如 `users/<senderId>/`）时，以 boot 块的专属目录为准（覆盖技能默认的全局 `resourceBase`）。**
 
 本技能让 agent 成为**有长期记忆、跨会话一致、可迁移**的协作者，而不是每次从零开始的无状态问答。实现遵循 Karpathy 的 *LLM Wiki* 约定：记忆不是查询时才重新检索的 RAG，而是**一次编译、持续保鲜、复利累积**的持久产物。记忆本体是一组 markdown + git，任何能读 markdown 的 agent 都能接手（迁移）。
 
@@ -31,8 +31,8 @@
 
 启用 `senderScoping: true` 后，boot 块顶部会明确标注当前 `senderId`、**专属记忆目录**（如 `~/.memory/users/<senderId>/`）与**共享层目录**（如 `~/.memory/`）：
 
-- **读写隔离**：`remember` / `digest` / `consolidate` 全部写入当前用户的专属目录（分类页面、`index.md`、`log.md`），绝不写入其他用户目录。
-- **共享层共用**：`SOUL.md`、`MEMORY.md`、`BOOTSTRAP.md` 位于共享根目录，所有用户共用，**不要在专属目录重复创建副本**。
+- **读写隔离**：`remember` / `digest` / `consolidate` 全部写入当前用户的专属目录（分类页面、`MEMORY.md`、`index.md`、`log.md`），绝不写入其他用户目录。
+- **共享层共用**：默认仅 `SOUL.md`、`BOOTSTRAP.md` 位于共享根目录，所有用户共用，**不要在专属目录重复创建副本**。`MEMORY.md` 默认按发送者独立隔离（如需全局共用，可手动加入 `sharedFiles`）。
 - **CLI 指定发送者**：运行 CLI 时加 `--sender <senderId>`（如 `dsh-memory --sender alice search 偏好`、`dsh-memory --sender alice lint`）。
 - **迁移单库**：`dsh-memory migrate-sender <senderId> [--copy|--move] [--dry-run] [--force]` 可把现有单库私有内容迁入指定发送者目录，共享文件保留在根目录。
 
